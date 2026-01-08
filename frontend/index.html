@@ -114,7 +114,7 @@
     .question-item {
       display: grid;
       font-size: 12px;
-      grid-template-columns: 500px auto;
+      grid-template-columns: 480px auto;
       margin-bottom: 10px;
       align-items: start;
       gap: 10px;
@@ -219,11 +219,7 @@
 
   <!-- HEADER -->
   <header>
-    <div>TOPP QE Assessment</div>
-    <div class="cta-buttons">
-      <button onclick="goToSummary()">Next</button>
-      <button onclick="calculateScore()">Score</button>
-    </div>
+    <div>TOPPER QE Assessment</div>
   </header>
 
   <!-- LAYOUT -->
@@ -239,7 +235,7 @@
     <main class="main-content">
       <div id="screen1" class="screen visible">
         <h2>QE Assessment Summary</h2>
-        <p>Load and Select modules and Feature from the left sidebar and then click <b>Next</b> to view the Score summary.</p>
+        <p>Load and Select modules. Select Feature and click <b>Add Checklist</b> to view Selection summary.</p>
       </div>
 
       <div id="screen2" class="screen">
@@ -250,14 +246,30 @@
 
   <!-- FOOTER -->
   <footer>
-    <button onclick="goBack()">Back</button>
-    <button onclick="calculateScore()">Score</button>
-    <div id="totalScore">Total Score: 0</div>
+    <button onclick="reloadPage()" id="reloadBtn">Reload Assesment</button>
+    <button onclick="goToSummary()" id="nextBtn">Add Checklist</button>
+    <button onclick="calculateScore()">Avg. Score</button>
+    <div id="totalScore">Average: 0</div>
   </footer>
 
 <script>
+src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"
+
 let moduleNames = [];
-document.getElementById('loadBtn').addEventListener('click', loadModules);
+const loadBtn = document.getElementById('loadBtn');
+loadBtn.addEventListener('click', toggleModules);
+
+async function toggleModules() {
+  if (loadBtn.textContent === "Load Modules") {
+    await loadModules();
+    loadBtn.textContent = "Reset Modules";
+  } else {
+    // Reset: clear the modules
+    document.getElementById('moduleContainer').innerHTML = "";
+    moduleNames = [];
+    loadBtn.textContent = "Load Modules";
+  }
+}
 
 async function loadModules() {
     const res = await fetch('http://localhost:5000/sheets');
@@ -379,28 +391,65 @@ function goToSummary() {
         const moduleDiv = document.getElementById(`${module}-categories`);
         if (!moduleDiv) return;
 
-        const selected = Array.from(moduleDiv.querySelectorAll("input[type='checkbox']:checked"))
-                              .map(cb => cb.value);
+        // Get all selected features
+        const selectedFeatures = Array.from(moduleDiv.querySelectorAll(".value-item"))
+            .filter(row => row.querySelectorAll("input[type='checkbox']:checked").length > 0);
 
-        if (selected.length > 0) {
+        if (selectedFeatures.length > 0) {
             const section = document.createElement("div");
             section.className = "summary-section";
             section.innerHTML = `<h3>${module}</h3>`;
-            selected.forEach(cat => {
-                const catDiv = document.createElement("div");
-                catDiv.classList.add("category-block");
-                catDiv.innerHTML = `
-                    <strong>${cat}</strong> 
-                    <button onclick="loadQuestions('${module}', '${cat}', this)">Show Questions</button>
-                    <ul class="question-list"></ul>
+
+            selectedFeatures.forEach(featureRow => {
+                const featureName = featureRow.querySelector("span").textContent;
+
+                // Create collapsible feature block
+                const featureWrapper = document.createElement("div");
+                featureWrapper.classList.add("feature-wrapper");
+
+                const featureHeader = document.createElement("div");
+                featureHeader.classList.add("feature-header");
+                featureHeader.innerHTML = `
+                    <span class="toggle-btn"><b> + </b></span>
+                    <h4 style="display:inline; margin-left:5px; color:#444;">${featureName}</h4>
+                    <hr style="margin:5px 0; border:0; border-top:1px solid #ccc;">
                 `;
-                section.appendChild(catDiv);
+
+                const featureContent = document.createElement("div");
+                featureContent.classList.add("feature-content");
+                featureContent.style.display = "none";
+
+                const selectedCheckpoints = Array.from(featureRow.querySelectorAll("input[type='checkbox']:checked"))
+                                                 .map(cb => cb.value);
+
+                selectedCheckpoints.forEach(cat => {
+                    const catDiv = document.createElement("div");
+                    catDiv.classList.add("category-block");
+                    catDiv.style.marginLeft = "30px";
+                    catDiv.innerHTML = `
+                        <strong>${cat}</strong> 
+                        <button onclick="loadQuestions('${module}', '${cat}', this)">Show Questions</button>
+                        <ul class="question-list"></ul>
+                    `;
+                    featureContent.appendChild(catDiv);
+                });
+
+                // Toggle behavior
+                featureHeader.addEventListener("click", () => {
+                    const isOpen = featureContent.style.display === "block";
+                    featureContent.style.display = isOpen ? "none" : "block";
+                    featureHeader.querySelector(".toggle-btn").innerHTML = isOpen ? "<b>+</b>" : "<b>–</b>";
+                });
+
+                featureWrapper.appendChild(featureHeader);
+                featureWrapper.appendChild(featureContent);
+
+                section.appendChild(featureWrapper);
             });
 
             summaryContainer.appendChild(section);
         }
     });
-
 
     document.getElementById("screen1").classList.remove("visible");
     document.getElementById("screen2").classList.add("visible");
@@ -419,7 +468,7 @@ async function loadQuestions(moduleName, categoryName, btn) {
     const res = await fetch(`http://localhost:5000/data/${encodeURIComponent(moduleName)}`);
     const questionMap = await res.json();
     const questions = questionMap[categoryName] || [];
-    const responses = ["Very High", "High", "Medium" , "Low"];
+    const responses = ["Not Applicable","Very High", "High", "Medium" , "Low"];
 
     listElement.innerHTML = "";
 
@@ -515,22 +564,80 @@ async function loadQuestions(moduleName, categoryName, btn) {
     });
 }
 
-
 function calculateScore() {
-  let inputs = document.querySelectorAll(".valueInput");
   let total = 0;
-  inputs.forEach(input => {
-    let val = parseInt(input.value);
-    if (!isNaN(val)) {
-      total += val;
+  let totalCount = 0; // track number of inputs overall
+
+  // Iterate each feature
+  document.querySelectorAll(".feature-wrapper").forEach(featureWrapper => {
+    let featureTotal = 0;
+    let featureCount = 0;
+
+    // ---- Iterate each category within this feature ----
+    featureWrapper.querySelectorAll(".category-block").forEach(categoryBlock => {
+      let categoryTotal = 0;
+      let categoryCount = 0;
+
+      // Collect inputs inside this category
+      categoryBlock.querySelectorAll(".valueInput").forEach(input => {
+        let val = parseInt(input.value);
+        if (!isNaN(val)) {
+          categoryTotal += val;
+          categoryCount++;
+          featureTotal += val;
+          featureCount++;
+          total += val;
+          totalCount++;
+        }
+      });
+
+      // Update category title with average score
+      let categoryTitle = categoryBlock.querySelector("h5 strong");
+      if (categoryTitle) {
+        let scoreSpan = categoryBlock.querySelector(".category-score");
+        if (!scoreSpan) {
+          scoreSpan = document.createElement("span");
+          scoreSpan.className = "category-score";
+          scoreSpan.style.color = "#006699";
+          scoreSpan.style.fontWeight = "bold";
+          scoreSpan.style.marginLeft = "8px";
+          categoryTitle.parentNode.appendChild(scoreSpan);
+        }
+        let avg = categoryCount > 0 ? (categoryTotal / categoryCount).toFixed(2) : 0;
+        scoreSpan.textContent = `(Avg: ${avg})`;
+      }
+    });
+
+    // ---- Update feature header with average score ----
+    let header = featureWrapper.querySelector(".feature-header h4");
+    if (header) {
+      let scoreSpan = header.querySelector(".feature-score");
+      if (!scoreSpan) {
+        scoreSpan = document.createElement("span");
+        scoreSpan.className = "feature-score";
+        scoreSpan.style.color = "green";
+        scoreSpan.style.fontWeight = "bold";
+        scoreSpan.style.marginLeft = "10px";
+        header.appendChild(scoreSpan);
+      }
+      let avg = featureCount > 0 ? (featureTotal / featureCount).toFixed(2) : 0;
+      scoreSpan.textContent = `(Avg: ${avg})`;
     }
   });
-  document.getElementById("totalScore").innerHTML = "Total Score: " + total;
+
+  // ---- Update global total + average ----
+  let overallAvg = totalCount > 0 ? (total / totalCount).toFixed(2) : 0;
+  document.getElementById("totalScore").innerHTML =
+    " Average: " + overallAvg;
+
+  const nextBtn = document.getElementById("nextBtn");
+  nextBtn.disabled = true;
+  nextBtn.style.opacity = "0.6";
+  nextBtn.style.cursor = "not-allowed";
 }
 
-function goBack() {
-    document.getElementById("screen2").classList.remove("visible");
-    document.getElementById("screen1").classList.add("visible");
+function reloadPage() {
+  location.reload(); // Refreshes the entire page
 }
 </script>
 </body>

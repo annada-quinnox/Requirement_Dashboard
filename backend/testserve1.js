@@ -1,10 +1,15 @@
 const express = require('express');
 const xlsx = require('xlsx');
 const cors = require('cors');
+const fs = require('fs');
+const path = require('path');
 const app = express();
 const PORT = 5000;
 
 app.use(cors());
+app.use(express.json());
+// Serve static files from "public" directory
+app.use(express.static(path.join(__dirname, 'frontend')));
 
 // Load Excel workbook
 const workbook = xlsx.readFile('./Quinnox TOPP - IQ scoring V1.xlsx');
@@ -87,6 +92,21 @@ app.get('/checkpoints/:module/:category', (req, res) => {
   res.json(uniqueCheckpoints);
 });
 
+// Save pdf to File
+app.post("/save-pdf", (req, res) => {
+  const { pdfData } = req.body;
+  if (!pdfData) return res.status(400).json({ message: "No PDF data received" });
+
+  const folderPath = "C:/Reports";
+  if (!fs.existsSync(folderPath)) fs.mkdirSync(folderPath, { recursive: true });
+
+  const filePath = path.join(folderPath, "QE_Assessment_Report.pdf");
+  fs.writeFileSync(filePath, Buffer.from(pdfData, "base64"));
+  res.json({ message: `PDF saved at ${filePath}` });
+});
+
+
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
+
 });
